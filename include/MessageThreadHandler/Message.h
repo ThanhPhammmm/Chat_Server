@@ -19,7 +19,7 @@ enum class InternalMessageType : uint8_t{
 
 struct IncomingMessage{
     ConnectionPtr connection;
-    std::string content;
+    std::vector<uint8_t> binary_data;  // Raw binary message [LENGTH][MSG_ID][TYPE][CONTENT]
     int fd;
 };
 

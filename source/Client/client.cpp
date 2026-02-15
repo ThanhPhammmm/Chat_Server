@@ -20,7 +20,7 @@ constexpr size_t BUFFER_SIZE = 4096;
 constexpr uint32_t MAX_MESSAGE_SIZE = 10 * 1024 * 1024;  // 10MB
 
 // Message types
-enum class MessageType : uint8_t {
+enum class MessageType : uint8_t{
     ACK             = 0x00,
     PRIVATE_MESSAGE = 0x01,
     BROADCAST       = 0x02,
@@ -203,10 +203,7 @@ void parseBuffer(int sock){
         
         // Extract MSG_ID (14 bytes after LENGTH)
         size_t msg_id_offset = LENGTH_SIZE;
-        std::string msg_id(
-            reinterpret_cast<char*>(message_buffer.data() + msg_id_offset),
-            MSG_ID_SIZE
-        );
+        std::string msg_id(reinterpret_cast<char*>(message_buffer.data() + msg_id_offset), MSG_ID_SIZE);
         
         // Extract TYPE (1 byte after MSG_ID)
         size_t type_offset = msg_id_offset + MSG_ID_SIZE;

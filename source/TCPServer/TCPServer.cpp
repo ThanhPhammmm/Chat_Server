@@ -128,70 +128,28 @@ void TCPServer::onRead(int clientFd){
         }
         
         // Extract the full binary message
-        std::string binary_msg = conn->extractBinaryMessage(full_message_size);
+        std::string binary_msg_str = conn->extractBinaryMessage(full_message_size);
         
-        // Parse binary message
-        // Format: [LENGTH(4)][MSG_ID(14)][TYPE(1)][CONTENT(N)]
+        // Convert to vector<uint8_t>
+        std::vector<uint8_t> binary_msg(binary_msg_str.begin(), binary_msg_str.end());
         
-        // Extract MSG_ID
-        std::string msg_id(binary_msg.data() + BinaryProtocol::LENGTH_SIZE, BinaryProtocol::MSG_ID_SIZE);
+        LOG_DEBUG_STREAM("[TCPServer] Extracted complete binary message from fd=" << clientFd << " size=" << binary_msg.size() << " bytes");
         
-        // Extract TYPE
-        uint8_t type_byte = static_cast<uint8_t>(binary_msg[BinaryProtocol::LENGTH_SIZE + BinaryProtocol::MSG_ID_SIZE]);
-        MessageType msg_type = static_cast<MessageType>(type_byte);
-        
-        // Extract CONTENT
-        size_t content_offset = BinaryProtocol::LENGTH_SIZE + BinaryProtocol::MSG_ID_SIZE + BinaryProtocol::TYPE_SIZE;
-        size_t content_length = total_length - BinaryProtocol::MSG_ID_SIZE - BinaryProtocol::TYPE_SIZE;
-        std::string content(binary_msg.data() + content_offset, content_length);
-        
-        LOG_DEBUG_STREAM("[TCPServer] Parsed binary message from fd=" << clientFd 
-                        << " MSG_ID=" << msg_id 
-                        << " TYPE=" << BinaryProtocol::typeToString(msg_type)
-                        << " CONTENT_LEN=" << content_length);
-        
-        // Handle different message types
-        if(msg_type == MessageType::ACK){
-            // ACK message - acknowledge previous message
-            if(BinaryProtocol::isValidMsgId(msg_id)){
-                MessageAckManager::getInstance().acknowledgeMessage(msg_id);
-                LOG_DEBUG_STREAM("[ACK] Received ACK for " << msg_id << " from fd=" << clientFd);
-            } else {
-                LOG_WARNING_STREAM("[ACK] Invalid MSG_ID in ACK: " << msg_id);
-            }
-            continue;
+        // Rate limiting check
+        if(conn->isRateLimited()){
+            LOG_WARNING_STREAM("[RATE_LIMIT] Client fd=" << clientFd << " is sending too fast");
+            continue;  // Drop message
         }
         
-        if(msg_type == MessageType::COMMAND){
-            // Client command - route to handlers
-            
-            // Rate limiting check
-            if(conn->isRateLimited()){
-                LOG_WARNING_STREAM("[RATE_LIMIT] Client fd=" << clientFd << " is sending too fast");
-                auto& ackMgr = MessageAckManager::getInstance();
-                std::string rate_msg_id = ackMgr.generateMessageId();
-                std::string warning = BinaryProtocol::encodeString(
-                    rate_msg_id,
-                    MessageType::ERROR,
-                    "Warning: Rate limit exceeded. Slow down your messages."
-                );
-                send(clientFd, warning.data(), warning.size(), MSG_NOSIGNAL);
-                continue;
-            }
-            
-            conn->recordMessage();
-            
-            // Route command to handlers
-            Message msg;
-            msg.type = InternalMessageType::INCOMING_MESSAGE;
-            msg.payload = IncomingMessage{conn, content, clientFd};
-            to_router_queue->push(std::move(msg));
-            
-            LOG_DEBUG_STREAM("[TCPServer] Routed command from fd=" << clientFd << " to router: " << content);
-        }
-        else {
-            LOG_WARNING_STREAM("[TCPServer] Unexpected message type " << static_cast<int>(msg_type) << " from fd=" << clientFd);
-        }
+        conn->recordMessage();
+        
+        // Forward complete binary message to ChatController
+        Message msg;
+        msg.type = InternalMessageType::INCOMING_MESSAGE;
+        msg.payload = IncomingMessage{conn, binary_msg, clientFd};
+        to_router_queue->push(std::move(msg));
+
+        LOG_DEBUG_STREAM("[TCPServer] Forwarded binary message from fd=" << clientFd << " to ChatController");
     }
 }
 

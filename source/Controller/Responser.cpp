@@ -95,7 +95,7 @@ bool Responser::trySend(int fd, const char* data, size_t len, size_t& sent){
 }
 
 void Responser::sendWithEpoll(ConnectionPtr conn, int fd, const std::string& message){
-    if(!conn || conn->isClosed()) {
+    if(!conn || conn->isClosed()){
         LOG_WARNING_STREAM("Cannot send to closed connection fd=" << fd);
         return;
     }

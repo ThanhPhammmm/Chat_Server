@@ -114,14 +114,12 @@ void DataBaseThread::processRequest(DBRequestPtr req){
             break;
 
         case DBOperationType::GET_PENDING_MESSAGES_FOR_USER:
-            {
-                req->pending_messages = db_manager->getPendingMessagesForUser(req->user_id);
-                success = true;
-                message = "Loaded " + std::to_string(req->pending_messages.size()) + " pending messages for user";
-                
-                if(!req->pending_messages.empty()){
-                    LOG_INFO_STREAM("Found " << req->pending_messages.size() << " pending messages for user_id=" << req->user_id);
-                }
+            req->pending_messages = db_manager->getPendingMessagesForUser(req->user_id);
+            success = true;
+            message = "Loaded " + std::to_string(req->pending_messages.size()) + " pending messages for user";
+            
+            if(!req->pending_messages.empty()){
+                LOG_INFO_STREAM("Found " << req->pending_messages.size() << " pending messages for user_id=" << req->user_id);
             }
             break;
     }

@@ -48,7 +48,7 @@ bool BinaryProtocol::isValidMsgId(const std::string& msg_id){
     }
 
     for(size_t i = 4; i < MSG_ID_SIZE; i++){
-        if(!std::isdigit(msg_id[i])) {
+        if(!std::isdigit(msg_id[i])){
             return false;
         }
     }
@@ -79,7 +79,7 @@ void MessageParser::appendData(const char* data, size_t len){
 }
 
 std::optional<ParsedMessage> MessageParser::extractMessage(){
-    if(buffer.size() < BinaryProtocol::LENGTH_SIZE) {
+    if(buffer.size() < BinaryProtocol::LENGTH_SIZE){
         return std::nullopt;
     }
     

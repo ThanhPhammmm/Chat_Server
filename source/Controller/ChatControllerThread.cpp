@@ -1,12 +1,14 @@
 #include "ChatControllerThread.h"
 #include "Logger.h"
 #include "UserManager.h"
+#include "MessageUtils.h"
+#include "MessageAckManager.h"
 
 ChatControllerThread::ChatControllerThread(std::shared_ptr<MessageQueue<Message>> incoming_queue, 
                                            std::shared_ptr<MessageQueue<HandlerResponsePtr>> response_queue,
                                            EpollInstancePtr epoll_instance)
     : incoming_queue(incoming_queue),
-    response_queue(response_queue),
+      response_queue(response_queue),
       epoll_instance(epoll_instance) {}
 
 void ChatControllerThread::registerHandlerQueue(CommandType type, std::shared_ptr<MessageQueue<HandlerRequestPtr>> queue){
@@ -68,9 +70,64 @@ void ChatControllerThread::routeMessage(IncomingMessage& incoming, CommandParser
         return;
     }
 
-    std::string content = incoming.content;
+    // PARSE BINARY PROTOCOL
+    // Format: [LENGTH(4)][MSG_ID(14)][TYPE(1)][CONTENT(N)]
+    
+    const auto& binary_data = incoming.binary_data;
+    
+    if(binary_data.size() < BinaryProtocol::HEADER_SIZE){
+        LOG_ERROR_STREAM("[Router] Binary message too small: " << binary_data.size() << " bytes");
+        return;
+    }
+    
+    // Extract LENGTH
+    uint32_t length_network;
+    std::memcpy(&length_network, binary_data.data(), BinaryProtocol::LENGTH_SIZE);
+    uint32_t total_length = ntohl(length_network);
+    
+    // Validate
+    if(binary_data.size() != BinaryProtocol::LENGTH_SIZE + total_length){
+        LOG_ERROR_STREAM("[Router] Binary message size mismatch: expected=" << (BinaryProtocol::LENGTH_SIZE + total_length) << " actual=" << binary_data.size());
+        return;
+    }
+    
+    // Extract MSG_ID (14 bytes)
+    size_t msg_id_offset = BinaryProtocol::LENGTH_SIZE;
+    std::string msg_id(reinterpret_cast<const char*>(binary_data.data() + msg_id_offset),BinaryProtocol::MSG_ID_SIZE);
+    
+    // Extract TYPE (1 byte)
+    size_t type_offset = msg_id_offset + BinaryProtocol::MSG_ID_SIZE;
+    uint8_t type_byte = binary_data[type_offset];
+    MessageType msg_type = static_cast<MessageType>(type_byte);
+    
+    // Extract CONTENT
+    size_t content_offset = type_offset + BinaryProtocol::TYPE_SIZE;
+    size_t content_length = total_length - BinaryProtocol::MSG_ID_SIZE - BinaryProtocol::TYPE_SIZE;
+    std::string content(reinterpret_cast<const char*>(binary_data.data() + content_offset),content_length);
+    
+    LOG_DEBUG_STREAM("[Router] Parsed binary: MSG_ID=" << msg_id << " TYPE=" << BinaryProtocol::typeToString(msg_type)<< " CONTENT_LEN=" << content_length);
+    
+    // Handle different message types
+    if(msg_type == MessageType::ACK){
+        // ACK message - acknowledge
+        if(BinaryProtocol::isValidMsgId(msg_id)){
+            MessageAckManager::getInstance().acknowledgeMessage(msg_id);
+            LOG_DEBUG_STREAM("[ACK] Received ACK for " << msg_id << " from fd=" << incoming.fd);
+        } 
+        else{
+            LOG_WARNING_STREAM("[ACK] Invalid MSG_ID in ACK: " << msg_id);
+        }
+        return;
+    }
+    
+    if(msg_type != MessageType::COMMAND){
+        LOG_WARNING_STREAM("[Router] Unexpected message type " << static_cast<int>(msg_type) << " from fd=" << incoming.fd);
+        return;
+    }
+    
+    // Parse COMMAND from content
     auto cmd = parser.parse(content, incoming, epoll_instance);
-    LOG_DEBUG_STREAM("[Router]: " << static_cast<int>(cmd->type));
+    LOG_DEBUG_STREAM("[Router] Command type: " << static_cast<int>(cmd->type));
 
     if(!cmd){
         LOG_ERROR("[Router] Parser returned null command");

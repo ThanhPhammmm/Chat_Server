@@ -1,7 +1,7 @@
 #include "TCPServer.h"
 
 // Configuration constants
-namespace Config {
+namespace Config{
     constexpr int QUEUE_POP_TIMEOUT_MS = 100;
     constexpr int MONITOR_INTERVAL_SEC = 30;
     constexpr size_t QUEUE_WARNING_THRESHOLD = 50;

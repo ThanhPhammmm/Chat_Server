@@ -31,7 +31,7 @@ void LeavePublicChatThreadHandler::run(){
             resp->fd = req->fd;
             resp->destination = response.find("Error:") == 0 ? 
                                ResponseDestination::ERROR_TO_CLIENT : 
-                               ResponseDestination::DIRECT_TO_CLIENT;
+                               ResponseDestination::BACK_TO_CLIENT;
             resp->exclude_fd = -1;
             resp->user_destination = -1;
 

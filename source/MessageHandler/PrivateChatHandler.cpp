@@ -48,8 +48,6 @@ std::string PrivateChatHandler::handleMessage(ConnectionPtr conn, CommandPtr com
         full_message += command->args[i];
     }
     
-    full_message = MessageUtils::sanitize(full_message);
-
     std::string timestamp = TimeUtils::getCurrentTimestamp();
     
     return "[" + timestamp + "] [Private from " + my_username + "]: " + full_message;

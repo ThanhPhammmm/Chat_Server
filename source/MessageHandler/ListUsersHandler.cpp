@@ -24,17 +24,14 @@ std::string ListUsersHandler::handleMessage(ConnectionPtr conn, CommandPtr comma
     std::string timestamp = TimeUtils::getCurrentTimestamp();
     
     std::ostringstream oss;
-    oss << "[" << timestamp << "] Online Users (" << all_users.size() << "): ";
+    oss << "[" << timestamp << "] Online Users (" << all_users.size() << "):\n";
     
     if(all_users.empty()){
         oss << "(none)";
     }
     else{
-        bool first = true;
         for(const auto& [user_fd, username] : all_users){
-            if(!first) oss << ", ";
-            oss << username;
-            first = false;
+            oss << "  - " << username << "\n";
         }
     }
     

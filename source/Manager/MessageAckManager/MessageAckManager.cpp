@@ -3,6 +3,8 @@
 #include "Responser.h"
 #include "MessageAckManager.h"
 #include "Logger.h"
+#include "Message.h"
+#include "MessageUtils.h"
 
 MessageAckManager::MessageAckManager() {}
 
@@ -71,7 +73,10 @@ void MessageAckManager::resendMessage(const PendingMessage& msg){
         return;
     }
     
-    std::string full_msg = msg.message_id + "|" + msg.message_content + "\n";
+    MessageType msg_type = (msg.responser->destination == ResponseDestination::DIRECT_TO_CLIENT) ? MessageType::PRIVATE_MESSAGE : MessageType::RESPONSE;
+    
+    std::string binary_msg = BinaryProtocol::encodeString(msg.message_id, msg_type, msg.message_content);
+
     int target_fd = (msg.responser->destination == ResponseDestination::DIRECT_TO_CLIENT) ? msg.responser->user_destination : msg.responser->fd;
     
     if(target_fd < 0){
@@ -80,8 +85,8 @@ void MessageAckManager::resendMessage(const PendingMessage& msg){
         return;
     }
     
-    const char* data = full_msg.data();
-    size_t remaining = full_msg.size();
+    const char* data = binary_msg.data();
+    size_t remaining = binary_msg.size();
     size_t total_sent = 0;
 
     int send_attempts = 0;
@@ -113,7 +118,7 @@ void MessageAckManager::resendMessage(const PendingMessage& msg){
     }
     
     if(remaining > 0){
-        LOG_ERROR_STREAM("[ACK] Partial resend for " << msg.message_id << ", sent=" << total_sent << "/" << full_msg.size());
+        LOG_ERROR_STREAM("[ACK] Partial resend for " << msg.message_id << ", sent=" << total_sent << "/" << binary_msg.size());
         updateMessageStatusInDB(msg.message_id, "pending");
         return;
     }
@@ -301,10 +306,10 @@ void MessageAckManager::sendPendingMessagesToUser(int user_id, int fd, Connectio
         int failed_count = 0;
         
         for(const auto& msg_rec : pending_msgs){
-            std::string full_msg = msg_rec.message_id + "|" + msg_rec.message_content + "\n";
-            
-            const char* data = full_msg.data();
-            size_t remaining = full_msg.size();
+            std::string binary_msg = BinaryProtocol::encodeString(msg_rec.message_id, MessageType::PRIVATE_MESSAGE, msg_rec.message_content);
+
+            const char* data = binary_msg.data();
+            size_t remaining = binary_msg.size();
             size_t total_sent = 0;
             
             bool send_success = true;
@@ -333,7 +338,7 @@ void MessageAckManager::sendPendingMessagesToUser(int user_id, int fd, Connectio
             }
             
             if(remaining > 0){
-                LOG_ERROR_STREAM("[ACK] Partial send of pending message " << msg_rec.message_id << ", sent=" << total_sent << "/" << full_msg.size());
+                LOG_ERROR_STREAM("[ACK] Partial send of pending message " << msg_rec.message_id << ", sent=" << total_sent << "/" << binary_msg.size());
                 send_success = false;
                 failed_count++;
             }

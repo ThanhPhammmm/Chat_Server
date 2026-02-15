@@ -44,14 +44,10 @@ void ChatControllerThread::run(){
 
         auto msg = msg_opt.value();
         switch(msg.type){
-            case MessageType::INCOMING_MESSAGE:
+            case InternalMessageType::INCOMING_MESSAGE:
                 if(running.load()){
                     routeMessage(std::get<IncomingMessage>(msg.payload), parser);
                 }
-                break;
-                
-            case MessageType::SHUTDOWN:
-                running.store(false);
                 break;
                 
             default:
@@ -86,15 +82,15 @@ void ChatControllerThread::routeMessage(IncomingMessage& incoming, CommandParser
         LOG_WARNING_STREAM("[Router] Unknown command type: " << static_cast<int>(cmd->type) << " from fd=" << incoming.fd);
         
         if(cmd->type == CommandType::UNKNOWN && incoming.connection && !incoming.connection->isClosed()){
-            std::string error_msg = "Error: Unknown command. Available: "
-                                    "/register <user> <pass> | "
-                                    "/login <user> <pass> | "
-                                    "/logout | "
-                                    "/join_public_chat_room | "
-                                    "/leave_public_chat_room | "
-                                    "/list_online_users | "
-                                    "/private_chat <user> <msg> | "
-                                    "<msg> (sends to public chat)";
+            std::string error_msg = "Error: Unknown command. Available commands:\n"
+                                    "  /register <username> <password>  - Register new account\n"
+                                    "  /login <username> <password>     - Login with username\n"
+                                    "  /logout                          - Logout\n"
+                                    "  /join_public_chat_room           - Join public chat\n"
+                                    "  /leave_public_chat_room          - Leave public chat room\n"
+                                    "  /list_online_users               - List all logged in users\n"
+                                    "  /private_chat <user> <msg>       - Send private message\n"
+                                    "  <message>                        - Send to public chat (must join first)";
             
             auto resp = std::make_shared<HandlerResponse>();
             resp->connection = incoming.connection;

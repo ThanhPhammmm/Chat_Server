@@ -78,6 +78,9 @@ class Connection{
         void clearReadBuffer();
         size_t getReadBufferSize();
         
+        std::string peekReadBuffer(size_t n);
+        std::string extractBinaryMessage(size_t n);
+
         bool isRateLimited();
         void recordMessage();
         void updateActivity();

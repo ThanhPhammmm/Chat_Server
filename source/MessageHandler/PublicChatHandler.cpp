@@ -58,7 +58,7 @@ std::string PublicChatHandler::handleMessage(ConnectionPtr conn, CommandPtr comm
         msg_builder << " " << command->args[i];
     }
     
-    std::string user_message = MessageUtils::sanitize(msg_builder.str());
+    std::string user_message = msg_builder.str();
 
     std::string timestamp = TimeUtils::getCurrentTimestamp();
     

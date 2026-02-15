@@ -130,6 +130,29 @@ size_t Connection::getReadBufferSize(){
     return read_buffer.size();
 }
 
+std::string Connection::peekReadBuffer(size_t n){
+    std::lock_guard<std::mutex> lock(read_mutex);
+    
+    if(read_buffer.size() < n){
+        return "";
+    }
+    
+    return read_buffer.substr(0, n);
+}
+
+std::string Connection::extractBinaryMessage(size_t n){
+    std::lock_guard<std::mutex> lock(read_mutex);
+    
+    if(read_buffer.size() < n){
+        return "";
+    }
+    
+    std::string message = read_buffer.substr(0, n);
+    read_buffer.erase(0, n);
+    
+    return message;
+}
+
 bool Connection::isRateLimited(){
     std::lock_guard<std::mutex> lock(rate_limit_mutex);
     

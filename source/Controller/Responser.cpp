@@ -3,6 +3,7 @@
 #include "Logger.h"
 #include "MessageAckManager.h"
 #include "UserManager.h"
+#include "MessageUtils.h"
 
 Responser::Responser(std::shared_ptr<MessageQueue<HandlerResponsePtr>> resp_queue, EpollInstancePtr epoll)
     : response_queue(resp_queue),
@@ -178,8 +179,8 @@ void Responser::sendToClient(HandlerResponsePtr resp){
     
     std::string msg_id = ackMgr.generateMessageId();
 
-    // Format: MSG_ID|content\n
-    std::string full_message = msg_id + "|" + resp->response_message + "\n";
+    // Format: pre-LENGTH + MSG_ID + TYPE + CONTENT
+    std::string binary_message = BinaryProtocol::encodeString(msg_id,MessageType::PRIVATE_MESSAGE,resp->response_message);
 
     int sender_id = -1;
     int receiver_id = -1;
@@ -208,7 +209,7 @@ void Responser::sendToClient(HandlerResponsePtr resp){
 
     ackMgr.addPendingMessage(msg_id, resp, target_conn, sender_id, receiver_id, resp->response_message);
     
-    sendWithEpoll(target_conn, receiver_fd, full_message);
+    sendWithEpoll(target_conn, receiver_fd, binary_message);
 }
 
 void Responser::sendBackToClient(HandlerResponsePtr resp){
@@ -226,7 +227,8 @@ void Responser::sendBackToClient(HandlerResponsePtr resp){
     auto& userMgr = UserManager::getInstance();
     
     std::string msg_id = ackMgr.generateMessageId();
-    std::string full_message = msg_id + "|" + resp->response_message + "\n";
+    MessageType type = (resp->response_message.find("Error:") == 0) ? MessageType::ERROR : MessageType::RESPONSE;
+    std::string binary_message = BinaryProtocol::encodeString(msg_id, type, resp->response_message);
 
     int sender_id = -1;
     auto sender_user_id = userMgr.getUserId(resp->fd);
@@ -247,7 +249,7 @@ void Responser::sendBackToClient(HandlerResponsePtr resp){
 
     ackMgr.addPendingMessage(msg_id, resp, conn, sender_id, sender_id, resp->response_message);
 
-    sendWithEpoll(conn, fd, full_message);
+    sendWithEpoll(conn, fd, binary_message);
 }
 
 void Responser::broadcastToRoom(HandlerResponsePtr resp){
@@ -265,7 +267,7 @@ void Responser::broadcastToRoom(HandlerResponsePtr resp){
     auto members = room.getParticipants();
     LOG_DEBUG_STREAM("[Broadcast] Sending to " << members.size() << " members in public chat room");
     
-    std::string broadcast_msg = resp->response_message + "\n";
+    std::string binary_message = BinaryProtocol::encodeString(BinaryProtocol::BROADCAST_MSG_ID, MessageType::BROADCAST,resp->response_message);
 
     int sent_count = 0;
     for(int member_fd : members){
@@ -279,7 +281,7 @@ void Responser::broadcastToRoom(HandlerResponsePtr resp){
             continue;
         }
         
-        sendWithEpoll(conn, member_fd, broadcast_msg);
+        sendWithEpoll(conn, member_fd, binary_message);
         sent_count++;
     }
     

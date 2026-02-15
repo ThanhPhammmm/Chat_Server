@@ -46,6 +46,7 @@
 #include "TimeUtils.h"
 #include "MessageAckManager.h"
 #include "MessageAckManagerThreadHandler.h"
+#include "MessageUtils.h"
 
 #define BUFFER_SIZE 4096
 #define MAX_EVENTS 1024

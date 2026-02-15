@@ -84,10 +84,7 @@ void TCPServer::onRead(int clientFd){
             return;
         }
         
-        buf[n] = '\0';
-        std::string received_data(buf, n);
-        
-        conn->appendReadBuffer(received_data);
+        conn->appendReadBuffer(std::string(buf, n));
         
         if(conn->getReadBufferSize() > MAX_MESSAGE_SIZE){
             LOG_WARNING_STREAM("Read buffer too large for fd=" << clientFd << " (" << conn->getReadBufferSize() << " bytes), closing connection");
@@ -95,77 +92,106 @@ void TCPServer::onRead(int clientFd){
             return;
         }
 
-        LOG_DEBUG_STREAM("[TCPServer] Received " << n << " bytes from fd=" << clientFd << ", buffer size now: " << received_data.size());
+        LOG_DEBUG_STREAM("[TCPServer] Received " << n << " bytes from fd=" << clientFd << ", buffer size now: " << conn->getReadBufferSize());
     }
     
     while(true){
-        std::string complete_msg = conn->extractCompleteMessage();
-        
-        if(complete_msg.empty()){
+        // Need at least 4 bytes for LENGTH field
+        if(conn->getReadBufferSize() < BinaryProtocol::LENGTH_SIZE){
             break;
         }
         
-        LOG_DEBUG_STREAM("[TCPServer] Extracted complete message from fd=" << clientFd << ": '" << complete_msg << "'");
+        // Peek at LENGTH (don't remove from buffer yet)
+        std::string buffer_peek = conn->peekReadBuffer(BinaryProtocol::LENGTH_SIZE);
+        uint32_t length_network;
+        std::memcpy(&length_network, buffer_peek.data(), BinaryProtocol::LENGTH_SIZE);
+        uint32_t total_length = ntohl(length_network);
         
-        if(complete_msg.length() >= 4 && complete_msg.compare(0, 4, "ACK|") == 0){
-            if(complete_msg.length() > 4){
-                std::string msg_id = complete_msg.substr(4);
-                
-                bool valid = false;
-                if(msg_id.length() == 14 && msg_id.compare(0, 4, "MSG_") == 0){
-                    valid = true;
-                    for(size_t i = 4; i < 14; ++i){
-                        if(!std::isdigit(msg_id[i])){
-                            valid = false;
-                            break;
-                        }
-                    }
-                }
-                
-                if(valid){
-                    MessageAckManager::getInstance().acknowledgeMessage(msg_id);
-                    LOG_DEBUG_STREAM("[ACK] Received ACK for " << msg_id);
-                }
-                else{
-                    LOG_WARNING_STREAM("[ACK] Malformed ACK message ID from fd=" << clientFd << ": '" << msg_id << "'");
-                }
-            }
-            else{
-                LOG_WARNING_STREAM("[ACK] Empty ACK message received from fd=" << clientFd);
+        // Validate length
+        if(total_length > MAX_MESSAGE_SIZE){
+            LOG_WARNING_STREAM("Invalid message length " << total_length << " from fd=" << clientFd);
+            epoll_instance->removeFd(clientFd);
+            return;
+        }
+        
+        // Validate minimum length (MSG_ID + TYPE)
+        if(total_length < BinaryProtocol::MSG_ID_SIZE + BinaryProtocol::TYPE_SIZE){
+            LOG_WARNING_STREAM("Message too small " << total_length << " from fd=" << clientFd);
+            epoll_instance->removeFd(clientFd);
+            return;
+        }
+        
+        // Check if we have the full message
+        size_t full_message_size = BinaryProtocol::LENGTH_SIZE + total_length;
+        if(conn->getReadBufferSize() < full_message_size){
+            break;  // Wait for more data
+        }
+        
+        // Extract the full binary message
+        std::string binary_msg = conn->extractBinaryMessage(full_message_size);
+        
+        // Parse binary message
+        // Format: [LENGTH(4)][MSG_ID(14)][TYPE(1)][CONTENT(N)]
+        
+        // Extract MSG_ID
+        std::string msg_id(binary_msg.data() + BinaryProtocol::LENGTH_SIZE, BinaryProtocol::MSG_ID_SIZE);
+        
+        // Extract TYPE
+        uint8_t type_byte = static_cast<uint8_t>(binary_msg[BinaryProtocol::LENGTH_SIZE + BinaryProtocol::MSG_ID_SIZE]);
+        MessageType msg_type = static_cast<MessageType>(type_byte);
+        
+        // Extract CONTENT
+        size_t content_offset = BinaryProtocol::LENGTH_SIZE + BinaryProtocol::MSG_ID_SIZE + BinaryProtocol::TYPE_SIZE;
+        size_t content_length = total_length - BinaryProtocol::MSG_ID_SIZE - BinaryProtocol::TYPE_SIZE;
+        std::string content(binary_msg.data() + content_offset, content_length);
+        
+        LOG_DEBUG_STREAM("[TCPServer] Parsed binary message from fd=" << clientFd 
+                        << " MSG_ID=" << msg_id 
+                        << " TYPE=" << BinaryProtocol::typeToString(msg_type)
+                        << " CONTENT_LEN=" << content_length);
+        
+        // Handle different message types
+        if(msg_type == MessageType::ACK){
+            // ACK message - acknowledge previous message
+            if(BinaryProtocol::isValidMsgId(msg_id)){
+                MessageAckManager::getInstance().acknowledgeMessage(msg_id);
+                LOG_DEBUG_STREAM("[ACK] Received ACK for " << msg_id << " from fd=" << clientFd);
+            } else {
+                LOG_WARNING_STREAM("[ACK] Invalid MSG_ID in ACK: " << msg_id);
             }
             continue;
         }
         
-        bool has_invalid_chars = false;
-        for(char c : complete_msg){
-            if(c == '\0' || (c < 32 && c != '\n' && c != '\r' && c != '\t')){
-                has_invalid_chars = true;
-                break;
+        if(msg_type == MessageType::COMMAND){
+            // Client command - route to handlers
+            
+            // Rate limiting check
+            if(conn->isRateLimited()){
+                LOG_WARNING_STREAM("[RATE_LIMIT] Client fd=" << clientFd << " is sending too fast");
+                auto& ackMgr = MessageAckManager::getInstance();
+                std::string rate_msg_id = ackMgr.generateMessageId();
+                std::string warning = BinaryProtocol::encodeString(
+                    rate_msg_id,
+                    MessageType::ERROR,
+                    "Warning: Rate limit exceeded. Slow down your messages."
+                );
+                send(clientFd, warning.data(), warning.size(), MSG_NOSIGNAL);
+                continue;
             }
+            
+            conn->recordMessage();
+            
+            // Route command to handlers
+            Message msg;
+            msg.type = InternalMessageType::INCOMING_MESSAGE;
+            msg.payload = IncomingMessage{conn, content, clientFd};
+            to_router_queue->push(std::move(msg));
+            
+            LOG_DEBUG_STREAM("[TCPServer] Routed command from fd=" << clientFd << " to router: " << content);
         }
-        
-        if(has_invalid_chars){
-            LOG_WARNING_STREAM("Invalid characters in message from fd=" << clientFd << ", ignoring");
-            continue;
+        else {
+            LOG_WARNING_STREAM("[TCPServer] Unexpected message type " << static_cast<int>(msg_type) << " from fd=" << clientFd);
         }
-        
-        if(conn->isRateLimited()){
-            LOG_WARNING_STREAM("[RATE_LIMIT] Client fd=" << clientFd << " is sending too fast, dropping message");
-            auto& ackMgr = MessageAckManager::getInstance();
-            std::string msg_id = ackMgr.generateMessageId();
-            std::string warning = msg_id + "|Warning: Rate limit exceeded. Slow down your messages.\n";
-            send(clientFd, warning.c_str(), warning.size(), MSG_NOSIGNAL);
-            continue;
-        }
-        
-        conn->recordMessage();
-        
-        Message msg;
-        msg.type = MessageType::INCOMING_MESSAGE;
-        msg.payload = IncomingMessage{conn, complete_msg, clientFd};
-        to_router_queue->push(std::move(msg));
-        
-        LOG_DEBUG_STREAM("[TCPServer] Pushed complete message from fd=" << clientFd << " to router queue");
     }
 }
 

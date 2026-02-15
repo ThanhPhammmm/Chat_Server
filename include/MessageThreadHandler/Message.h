@@ -2,10 +2,19 @@
 
 #include "Connection.h"
 
-enum class MessageType {
-    INCOMING_MESSAGE,    // Client -> Server
-    ACKNOWLEDGMENT,
-    SHUTDOWN
+enum class MessageType : uint8_t{
+    ACK             = 0x00,
+    PRIVATE_MESSAGE = 0x01,
+    BROADCAST       = 0x02,
+    ERROR           = 0x03,
+    RESPONSE        = 0x04,
+    NOTIFICATION    = 0x05,
+    UNKNOWN         = 0xFF,
+    COMMAND         = 0x10
+};
+
+enum class InternalMessageType : uint8_t{
+    INCOMING_MESSAGE = 0x01
 };
 
 struct IncomingMessage{
@@ -19,6 +28,6 @@ using MessagePayload = std::variant<
 >;
 
 struct Message{
-    MessageType type;
+    InternalMessageType type;
     MessagePayload payload;
 };

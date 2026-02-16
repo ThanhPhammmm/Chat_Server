@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/socket.h>
+#include <netinet/tcp.h>
 #include <iostream>
 #include <cstring>
 #include <cerrno>
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <thread>
 #include <csignal>
+#include <future>
 
 #include "EpollThread.h"
 #include "ChatControllerThread.h"

@@ -35,7 +35,7 @@ void PrivateChatThreadHandler::run(){
                                ResponseDestination::ERROR_TO_CLIENT : 
                                ResponseDestination::DIRECT_TO_CLIENT;
             resp->exclude_fd = -1;
-            resp->user_destination = req->user_desntination;
+            resp->user_destination = req->user_destination;
             LOG_DEBUG("PrivateChat from " + std::to_string(resp->fd) + " to " + std::to_string(resp->user_destination));
 
             if(running.load()){

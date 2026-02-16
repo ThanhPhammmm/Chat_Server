@@ -64,34 +64,37 @@ void Responser::run(){
     }
 }
 
-bool Responser::trySend(int fd, const char* data, size_t len, size_t& sent){
+SendResult Responser::trySend(int fd, const char* data, size_t len, size_t& sent){
     sent = 0;
 
     while(sent < len){
         ssize_t n = send(fd, data + sent, len - sent, MSG_NOSIGNAL | MSG_DONTWAIT);
         
+        if(n > 0){
+            sent += n;
+            continue;
+        }
+
         if(n < 0){
             if(errno == EAGAIN || errno == EWOULDBLOCK){
-                return true;
+                return SendResult::WouldBlock;
             }
             else if(errno == EPIPE || errno == ECONNRESET){
                 LOG_DEBUG_STREAM("Connection closed during send (fd=" << fd << ")");
-                return false;
+                return SendResult::Closed;
             }
             else{
                 LOG_ERROR_STREAM("Send error (fd=" << fd << "): " << strerror(errno));
-                return false;
+                return SendResult::Error;
             }
         }
         else if(n == 0){
             LOG_WARNING_STREAM("Send returned 0 (fd=" << fd << ")");
-            return false;
+            return SendResult::Closed;
         }
-        
-        sent += n;
     }
 
-    return false;
+    return SendResult::Complete;
 }
 
 void Responser::sendWithEpoll(ConnectionPtr conn, int fd, const std::string& message){
@@ -106,14 +109,12 @@ void Responser::sendWithEpoll(ConnectionPtr conn, int fd, const std::string& mes
     }
 
     conn->queueWrite(message);
-    LOG_DEBUG_STREAM("Queued " << message.size() << " bytes to fd=" << fd << " (queue size: " << conn->getWriteQueueSize() << ")");
     
     if(!conn->isWriting()){
         conn->setWriting(true);
         epoll_instance->enableWrite(fd, [this](int write_fd){
             this->handleWritable(write_fd);
         });
-        LOG_DEBUG_STREAM("Enabled EPOLLOUT for fd=" << fd);
     }
 }
 
@@ -121,46 +122,37 @@ void Responser::handleWritable(int fd){
     auto conn = epoll_instance->getConnection(fd);
     if(!conn || conn->isClosed()){
         epoll_instance->disableWrite(fd);
-        LOG_DEBUG_STREAM("Connection closed, disabled EPOLLOUT for fd=" << fd);
         return;
     }
 
     if(conn->hasPartialWrite()){
         std::string data = conn->getPartialWrite();
         size_t sent = 0;
-        bool would_block = trySend(fd, data.data(), data.size(), sent);
+        trySend(fd, data.data(), data.size(), sent);
         
         if(sent < data.size()){
             std::string remaining(data.data() + sent, data.size() - sent);
             conn->setPartialWrite(std::move(remaining));
-            LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": still blocked, sent=" << sent << "/" << data.size());
             return;
         }
-        
-        LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": completed partial write (" << data.size() << " bytes)");
     }
 
     while(conn->hasWriteData()){
         std::string data = conn->popWriteData();
-        LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": attempting to send queued message (" << data.size() << " bytes)");
         if(data.empty()) break;
         
         size_t sent = 0;
-        bool would_block = trySend(fd, data.data(), data.size(), sent);
+        trySend(fd, data.data(), data.size(), sent);
         
         if(sent < data.size()){
             std::string remaining(data.data() + sent, data.size() - sent);
             conn->setPartialWrite(std::move(remaining));
-            LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": blocked on queue item, sent=" << sent << "/" << data.size());
             return;
         }
-        
-        LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": sent queued message (" << data.size() << " bytes)");
     }
 
     conn->setWriting(false);
     epoll_instance->disableWrite(fd);
-    LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": queue empty, disabled EPOLLOUT");
 }
 
 void Responser::sendToClient(HandlerResponsePtr resp){

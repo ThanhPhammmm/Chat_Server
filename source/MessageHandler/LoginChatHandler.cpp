@@ -39,24 +39,33 @@ std::string LoginChatHandler::handleMessage(ConnectionPtr conn, CommandPtr comma
     bool login_success = false;
     int user_id = -1;
 
-    auto req = std::make_shared<DBRequest>();
-    req->type = DBOperationType::VERIFY_LOGIN;
-    req->username = username;
-    req->password = password;
-    req->fd = fd;
-    req->callback = [&](bool isSuccess, const std::string& msg){
-        std::lock_guard<std::mutex> lock(result_mutex);
-        login_success = isSuccess;
-        result = msg;
-        done = true;
-        result_cv.notify_one();
-    };
-    
-    db_thread->submitRequest(req);
-    
-    {
-        std::unique_lock<std::mutex> lock(result_mutex);
-        result_cv.wait_for(lock, std::chrono::seconds(5), [&]{ return done; });
+    const int MAX_RETRIES = 3;
+    int retry_count = 0;
+
+    while(retry_count < MAX_RETRIES){
+        done = false;
+        
+        auto req = std::make_shared<DBRequest>();
+        req->type = DBOperationType::VERIFY_LOGIN;
+        req->username = username;
+        req->password = password;
+        req->fd = fd;
+        req->callback = [&](bool isSuccess, const std::string& msg){
+            std::lock_guard<std::mutex> lock(result_mutex);
+            login_success = isSuccess;
+            result = msg;
+            done = true;
+            result_cv.notify_one();
+        };
+        
+        db_thread->submitRequest(req);  
+        {
+            std::unique_lock<std::mutex> lock(result_mutex);
+            if(result_cv.wait_for(lock, std::chrono::seconds(5), [&]{ return done; })) break;
+        }
+        
+        retry_count++;
+        LOG_WARNING_STREAM("Database timeout on login attempt " << retry_count << " for user " << username);
     }
 
     if(!done){

@@ -51,7 +51,7 @@ bool DataBaseManager::initialize(){
         "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,"
         "last_login DATETIME"
         ");";
-    
+
     char* err_msg = nullptr;
     rc = sqlite3_exec(db, create_table_sql, nullptr, nullptr, &err_msg);
     
@@ -133,10 +133,6 @@ bool DataBaseManager::registerUser(const std::string& username, const std::strin
     sqlite3_bind_text(stmt, 2, pwd_hash.c_str(), -1, SQLITE_TRANSIENT);
     
     rc = sqlite3_step(stmt);
-
-    LOG_INFO_STREAM("rc = " << rc);
-    LOG_INFO_STREAM("errmsg = " << sqlite3_errmsg(db));
-
     sqlite3_finalize(stmt);
     
     if(rc != SQLITE_DONE){
@@ -248,9 +244,6 @@ bool DataBaseManager::addPendingMessage(const std::string& message_id, int sende
     
     rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
-    
-    LOG_INFO_STREAM("rc = " << rc);
-    LOG_INFO_STREAM("errmsg = " << sqlite3_errmsg(db));
 
     if(rc != SQLITE_DONE){
         LOG_ERROR_STREAM("Failed to add pending message: " << sqlite3_errmsg(db));

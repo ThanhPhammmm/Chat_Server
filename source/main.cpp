@@ -151,6 +151,38 @@ int main(){
         epoll_thread.start();
         LOG_DEBUG("Worker threads started");
         
+        std::thread timeout_checker([&epoll_instance](){
+            while(!g_shutdown_requested.load(std::memory_order_acquire)){
+                for(int i = 0; i < 60; ++i) {
+                    if(g_shutdown_requested.load(std::memory_order_acquire)){
+                        break;
+                    }
+                    std::this_thread::sleep_for(std::chrono::seconds(1));
+                }
+                
+                if(g_shutdown_requested.load(std::memory_order_acquire)){
+                    break;
+                }
+                
+                auto all_connections = epoll_instance->getAllConnections();
+                int closed_count = 0;
+                
+                for(auto& conn : all_connections){
+                    if(conn && conn->isIdle() && !conn->isClosed()){
+                        int fd = conn->getFd();
+                        LOG_INFO_STREAM("Closing idle connection fd=" << fd);
+                        epoll_instance->removeFd(fd);
+                        closed_count++;
+                    }
+                }
+                
+                if(closed_count > 0){
+                    LOG_INFO_STREAM("Closed " << closed_count << " idle connections");
+                }
+            }
+            LOG_DEBUG("Timeout checker thread exiting");
+        });
+
         LOG_INFO("╔════════════════════════════════════╗");
         LOG_INFO_STREAM("║   Server Ready on port " << Config::SERVER_PORT << "        ║");
         LOG_INFO("║   Press Ctrl+C to stop             ║");
@@ -233,6 +265,16 @@ int main(){
 
         LOG_INFO("Server stopped");
         
+        if(timeout_checker.joinable()){
+            std::future<void> result = std::async(std::launch::async, [&timeout_checker](){
+                timeout_checker.join();
+            });
+            
+            if(result.wait_for(std::chrono::seconds(5)) == std::future_status::timeout){
+                LOG_WARNING("Timeout waiting for timeout_checker thread to exit");
+            }
+        }
+
         // Flush remaining logs
         logger.flush();
         logger.stop();

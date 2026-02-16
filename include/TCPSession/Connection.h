@@ -45,6 +45,8 @@ class Connection{
         std::mutex activity_mutex;
 
     public:
+        static constexpr auto IDLE_TIMEOUT = std::chrono::minutes(15);
+
         explicit Connection(int socket_fd);
         ~Connection();
 
@@ -84,6 +86,7 @@ class Connection{
         bool isRateLimited();
         void recordMessage();
         void updateActivity();
+        bool isIdle();
 };
 
 using ConnectionPtr = std::shared_ptr<Connection>;

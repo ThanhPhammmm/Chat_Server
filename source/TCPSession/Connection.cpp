@@ -1,26 +1,51 @@
 #include "Connection.h"
 
-Connection::Connection(int socket_fd) : fd(socket_fd), closed(false){
+Connection::Connection(int socket_fd) 
+    : fd(socket_fd), 
+      closed(false),
+      last_activity(std::chrono::steady_clock::now()) {
     if(socket_fd < 0){
         std::cerr << "[WARNING] Connection created with invalid fd: " << socket_fd << std::endl;
     }
+    updateActivity();
 }
 
 Connection::~Connection(){
     close();
 }
 
-Connection::Connection(Connection&& other) noexcept : fd(other.fd.load()), closed(other.closed.load()){
+Connection::Connection(Connection&& other) noexcept {
+    std::lock_guard<std::mutex> lock(other.close_mutex);
+    fd.store(other.fd.load());
+    closed.store(other.closed.load());
+    
+    write_queue = std::move(other.write_queue);
+    read_buffer = std::move(other.read_buffer);
+    message_timestamps = std::move(other.message_timestamps);
+    last_activity = other.last_activity;
+    
     other.fd.store(-1);
     other.closed.store(true);
 }
 
-Connection& Connection::operator=(Connection&& other) noexcept{
+Connection& Connection::operator=(Connection&& other) noexcept {
     if(this != &other){
-        close();
+        std::scoped_lock lock(close_mutex, other.close_mutex);
+        
+        if(!closed.exchange(true)){
+            int current_fd = fd.exchange(-1);
+            if(current_fd >= 0){
+                ::shutdown(current_fd, SHUT_RDWR);
+                ::close(current_fd);
+            }
+        }
         
         fd.store(other.fd.load());
         closed.store(other.closed.load());
+        write_queue = std::move(other.write_queue);
+        read_buffer = std::move(other.read_buffer);
+        message_timestamps = std::move(other.message_timestamps);
+        last_activity = other.last_activity;
         
         other.fd.store(-1);
         other.closed.store(true);
@@ -174,4 +199,10 @@ void Connection::recordMessage(){
 void Connection::updateActivity(){
     std::lock_guard<std::mutex> lock(activity_mutex);
     last_activity = std::chrono::steady_clock::now();
+}
+
+bool Connection::isIdle(){
+    std::lock_guard<std::mutex> lock(activity_mutex);
+    auto now = std::chrono::steady_clock::now();
+    return (now - last_activity) > IDLE_TIMEOUT;
 }

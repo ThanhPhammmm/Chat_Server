@@ -109,7 +109,6 @@ void ChatControllerThread::routeMessage(IncomingMessage& incoming, CommandParser
     
     // Handle different message types
     if(msg_type == MessageType::ACK){
-        // ACK message - acknowledge
         if(BinaryProtocol::isValidMsgId(msg_id)){
             MessageAckManager::getInstance().acknowledgeMessage(msg_id);
             LOG_DEBUG_STREAM("[ACK] Received ACK for " << msg_id << " from fd=" << incoming.fd);
@@ -167,23 +166,23 @@ void ChatControllerThread::routeMessage(IncomingMessage& incoming, CommandParser
     
     auto req = std::make_shared<HandlerRequest>();
     req->connection = incoming.connection;
-    req->command = cmd;
+    req->command = std::move(cmd);
     req->fd = incoming.fd;
 
-    if(cmd->type == CommandType::PRIVATE_CHAT && (cmd->args).size() > 1){
+    if(req->command->type == CommandType::PRIVATE_CHAT && (req->command->args).size() > 1){
         auto& userMgr = UserManager::getInstance();
-        auto target_fd = userMgr.getFd(cmd->args[0]);
+        auto target_fd = userMgr.getFd(req->command->args[0]);
         if(target_fd.has_value()){
-            req->user_desntination = target_fd.value();
+            req->user_destination = target_fd.value();
         } 
-        else req->user_desntination = -1;
+        else req->user_destination = -1;
 
-        LOG_DEBUG_STREAM("[Router] Routing private message to user " << cmd->args[0] << " with fd=" << req->user_desntination);
+        LOG_DEBUG_STREAM("[Router] Routing private message to user " << req->command->args[0] << " with fd=" << req->user_destination);
     }
     else{
-        req->user_desntination = -1;
+        req->user_destination = -1;
     }
     it->second->push(req);
     
-    LOG_DEBUG_STREAM("[Router] Routed message of " << req->fd << " to handler for type " << static_cast<int>(cmd->type));
+    LOG_DEBUG_STREAM("[Router] Routed message of " << req->fd << " to handler for type " << static_cast<int>(req->command->type));
 }

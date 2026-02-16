@@ -5,6 +5,13 @@
 #include "ThreadPool.h"
 #include "Epoll.h"
 
+enum class SendResult {
+    Complete,
+    WouldBlock,
+    Closed,
+    Error
+};
+
 class Responser{
     private:
         std::shared_ptr<MessageQueue<HandlerResponsePtr>> response_queue;
@@ -19,7 +26,7 @@ class Responser{
 
         void sendWithEpoll(ConnectionPtr conn, int fd, const std::string& message);
         void handleWritable(int fd);
-        bool trySend(int fd, const char* data, size_t len, size_t& sent);
+        SendResult trySend(int fd, const char* data, size_t len, size_t& sent);
 
     public:
         Responser(std::shared_ptr<MessageQueue<HandlerResponsePtr>> resp_queue, EpollInstancePtr epoll);

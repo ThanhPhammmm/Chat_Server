@@ -32,6 +32,10 @@ class MessageAckManager{
         std::atomic<uint64_t> message_id_counter{0};
         DataBaseThreadPtr db_thread;
 
+        std::atomic<bool> db_available{true};
+        std::atomic<int> db_failure_count{0};
+        static constexpr int DB_FAILURE_THRESHOLD = 10;
+
         const int ACK_TIMEOUT_MS = 5000; // 5s
         
         MessageAckManager();
@@ -39,6 +43,9 @@ class MessageAckManager{
         
         MessageAckManager(const MessageAckManager&) = delete;
         MessageAckManager& operator=(const MessageAckManager&) = delete;
+
+        void incrementFailureCount();
+        void resetFailureCount();
 
     public:
         static MessageAckManager& getInstance();

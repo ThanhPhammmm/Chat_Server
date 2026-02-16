@@ -8,7 +8,7 @@ struct HandlerRequest{
     ConnectionPtr connection;
     CommandPtr command;
     int fd;
-    int user_desntination;
+    int user_destination;
 };
 
 enum class ResponseDestination{

@@ -24,20 +24,26 @@ EpollInstance::~EpollInstance(){
         std::cerr << "[WARNING] EpollInstance destructor timeout waiting for run() to finish" << std::endl;
     }
     
-    std::lock_guard<std::mutex> lock(handlers_mutex);
-    
-    for(auto& pair : connections){
-        if(pair.second){
-            pair.second->close();
+    {
+        std::lock_guard<std::mutex> lock(handlers_mutex);
+        
+        for(auto& pair : connections){
+            if(pair.second){
+                pair.second->close();
+            }
         }
+        connections.clear();
+        read_handlers.clear();
+        write_handlers.clear();
+        epoll_fds.clear();
     }
-    connections.clear();
-    read_handlers.clear();
-    write_handlers.clear();
     
     if(epfd >= 0){
-        close(epfd);
+        int fd_to_close = epfd;
         epfd = -1;
+        if(close(fd_to_close) < 0){
+            std::cerr << "[WARNING] Failed to close epoll fd: " << strerror(errno) << std::endl;
+        }
     }
 }
 
@@ -63,6 +69,36 @@ void EpollInstance::addFd(int fd, Callback read_cb, ConnectionPtr conn){
         connections[fd] = conn;
         epoll_fds.insert(fd);
     }
+}
+
+void EpollInstance::removeFd(int fd){
+    int ret = epoll_ctl(epfd, EPOLL_CTL_DEL, fd, nullptr);
+    if(ret < 0 && errno != EBADF && errno != ENOENT){
+        LOG_WARNING_STREAM("epoll_ctl DEL failed for fd=" << fd << ": " << strerror(errno));
+    }
+    
+    ConnectionPtr conn;
+    {
+        std::lock_guard<std::mutex> lock(handlers_mutex);
+        read_handlers.erase(fd);
+        write_handlers.erase(fd);
+        epoll_fds.erase(fd);
+        
+        auto it = connections.find(fd);
+        if(it != connections.end()){
+            conn = std::move(it->second);
+            connections.erase(it);
+        }
+    }
+    
+    UserManager::getInstance().logoutUser(fd);
+    PublicChatRoom::getInstance().leave(fd);
+    
+    if(conn && !conn->isClosed()){
+        conn->close();
+    }
+    
+    LOG_DEBUG_STREAM("Removed fd=" << fd << " from epoll");
 }
 
 void EpollInstance::enableWrite(int fd, Callback write_cb){
@@ -120,33 +156,6 @@ void EpollInstance::disableWrite(int fd){
 bool EpollInstance::isWriteEnabled(int fd){
     std::lock_guard<std::mutex> lock(handlers_mutex);
     return write_handlers.find(fd) != write_handlers.end();
-}
-
-void EpollInstance::removeFd(int fd){
-    epoll_ctl(epfd, EPOLL_CTL_DEL, fd, nullptr);
-    
-    ConnectionPtr conn;
-    {
-        std::lock_guard<std::mutex> lock(handlers_mutex);
-        read_handlers.erase(fd);
-        write_handlers.erase(fd);      
-        epoll_fds.erase(fd);
-        
-        auto it = connections.find(fd);
-        if(it != connections.end()){
-            conn = it->second;
-            connections.erase(it);
-        }
-    }
-
-    UserManager::getInstance().logoutUser(fd);
-    PublicChatRoom::getInstance().leave(fd);
-
-    if(conn && !conn->isClosed()){
-        conn->close();
-    }
-    LOG_DEBUG_STREAM("Clent disconnected fd =" << fd);
-    LOG_INFO_STREAM("Client disconnected fd=" << fd);
 }
 
 ConnectionPtr EpollInstance::getConnection(int fd){

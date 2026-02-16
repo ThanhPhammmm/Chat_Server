@@ -27,6 +27,29 @@ std::string MessageAckManager::generateMessageId(){
     return oss.str();
 }
 
+void MessageAckManager::incrementFailureCount(){
+    int count = db_failure_count.fetch_add(1) + 1;
+    if(count >= DB_FAILURE_THRESHOLD){
+        db_available.store(false);
+        LOG_ERROR_STREAM("[ACK] Database marked unavailable after " << count << " failures");
+        
+        std::thread([this](){
+            std::this_thread::sleep_for(std::chrono::minutes(1));
+            LOG_INFO("[ACK] Attempting database recovery");
+            db_failure_count.store(0);
+            db_available.store(true);
+        }).detach();
+    }
+}
+
+void MessageAckManager::resetFailureCount(){
+    db_failure_count.store(0);
+    if(!db_available.load()) {
+        LOG_INFO("[ACK] Database recovered");
+        db_available.store(true);
+    }
+}
+
 void MessageAckManager::addPendingMessage(const std::string& msg_id, HandlerResponsePtr response, ConnectionPtr conn,int sender_id,int receiver_id, const std::string& message_content){
     std::lock_guard<std::mutex> lock(pending_mutex);
     
@@ -169,8 +192,14 @@ void MessageAckManager::checkTimeouts(){
 }
 
 void MessageAckManager::persistPendingMessage(const PendingMessage& msg){
+    if(!db_available.load()) {
+        LOG_WARNING("[ACK] Database unavailable, skipping persistence");
+        return;
+    }
+
     if(!db_thread){
         LOG_WARNING("[ACK] Cannot persist message - database thread not set");
+        incrementFailureCount();
         return;
     }
     
@@ -183,12 +212,14 @@ void MessageAckManager::persistPendingMessage(const PendingMessage& msg){
 
     // Capture msg_id by value to avoid dangling reference
     std::string msg_id_copy = msg.message_id;
-    req->callback = [msg_id_copy](bool success, std::string& result){
-        if(success){
-            LOG_DEBUG_STREAM("[ACK] Persisted message to DB: " << msg_id_copy);
-        }
+    req->callback = [this, msg_id_copy](bool success, std::string& result){
+            if(success){
+                LOG_DEBUG_STREAM("[ACK] Persisted message to DB: " << msg_id_copy);
+                resetFailureCount();
+            }
         else{
             LOG_ERROR_STREAM("[ACK] Failed to persist message: " << msg_id_copy << " - " << result);
+            incrementFailureCount();
         }
     };
     
@@ -283,13 +314,22 @@ void MessageAckManager::sendPendingMessagesToUser(int user_id, int fd, Connectio
     req->type = DBOperationType::GET_PENDING_MESSAGES_FOR_USER;
     req->user_id = user_id;
     
-    req->callback = [this, user_id, fd, conn, req](bool success, std::string& result_str){
-        if(!success){
-            LOG_ERROR_STREAM("[ACK] Failed to get pending messages for user_id=" << user_id << ": " << result_str);
+    std::weak_ptr<Connection> conn_weak = conn;
+    std::weak_ptr<DataBaseThread> db_weak = db_thread;
+    std::weak_ptr<DBRequest> req_weak = req;
+
+    req->callback = [this, user_id, fd, conn_weak, db_weak, req_weak](bool success, std::string& result_str){
+        auto conn = conn_weak.lock();
+        auto db = db_weak.lock();
+        auto req = req_weak.lock();
+        
+        if(!conn || !db || !req) {
+            LOG_WARNING_STREAM("[ACK] Connection, DB thread, or DB request destroyed during callback for user_id=" << user_id);
             return;
         }
-        
-        if(!db_thread){
+
+        if(!success){
+            LOG_ERROR_STREAM("[ACK] Failed to get pending messages for user_id=" << user_id << ": " << result_str);
             return;
         }
         

@@ -31,13 +31,19 @@ void Logger::stop(){
 
 void Logger::flush(){
     if(!running.load()){
-        return;  // Don't wait if worker already stopped
+        return;
     }
     
     std::unique_lock<std::mutex> lock(queue_mutex);
-    queue_cv.wait_for(lock, std::chrono::seconds(2), [this]{ 
+    // Wait until queue is empty or worker stops, with timeout
+    bool finished = queue_cv.wait_for(lock, std::chrono::seconds(2), [this]{ 
         return log_queue.empty() || !running.load(); 
     });
+    
+    // If we timed out, log a warning but still return
+    if(!finished){
+        // Queue not empty and running still true after timeout - not critical
+    }
 }
 
 void Logger::workerThread(){

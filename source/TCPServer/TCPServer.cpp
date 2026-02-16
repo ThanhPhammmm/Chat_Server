@@ -23,9 +23,16 @@ TCPServer::TCPServer(const sockaddr_in& addr, EpollInstancePtr epoll, std::share
     
     int opt = 1;
     if(setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) < 0){
-        perror("setsockopt");
+        perror("setsockopt SO_REUSEADDR");
         close(listen_fd);
-        throw std::runtime_error("Failed to set socket options");
+        throw std::runtime_error("Failed to set SO_REUSEADDR");
+    }
+    
+    // Set SO_LINGER to ensure proper connection shutdown
+    struct linger linger_opt = {1, 1};  // Enable linger with 1 second timeout
+    if(setsockopt(listen_fd, SOL_SOCKET, SO_LINGER, &linger_opt, sizeof(linger_opt)) < 0){
+        perror("setsockopt SO_LINGER");
+        // Non-fatal, continue
     }
 
     sockaddr_in server_addr{};
@@ -91,17 +98,13 @@ void TCPServer::onRead(int clientFd){
             epoll_instance->removeFd(clientFd);
             return;
         }
-
-        LOG_DEBUG_STREAM("[TCPServer] Received " << n << " bytes from fd=" << clientFd << ", buffer size now: " << conn->getReadBufferSize());
     }
     
     while(true){
-        // Need at least 4 bytes for LENGTH field
         if(conn->getReadBufferSize() < BinaryProtocol::LENGTH_SIZE){
             break;
         }
         
-        // Peek at LENGTH (don't remove from buffer yet)
         std::string buffer_peek = conn->peekReadBuffer(BinaryProtocol::LENGTH_SIZE);
         uint32_t length_network;
         std::memcpy(&length_network, buffer_peek.data(), BinaryProtocol::LENGTH_SIZE);
@@ -121,7 +124,7 @@ void TCPServer::onRead(int clientFd){
             return;
         }
         
-        // Check if we have the full message
+        // Check if full message is available
         size_t full_message_size = BinaryProtocol::LENGTH_SIZE + total_length;
         if(conn->getReadBufferSize() < full_message_size){
             break;  // Wait for more data
@@ -133,23 +136,25 @@ void TCPServer::onRead(int clientFd){
         // Convert to vector<uint8_t>
         std::vector<uint8_t> binary_msg(binary_msg_str.begin(), binary_msg_str.end());
         
-        LOG_DEBUG_STREAM("[TCPServer] Extracted complete binary message from fd=" << clientFd << " size=" << binary_msg.size() << " bytes");
-        
-        // Rate limiting check
         if(conn->isRateLimited()){
             LOG_WARNING_STREAM("[RATE_LIMIT] Client fd=" << clientFd << " is sending too fast");
-            continue;  // Drop message
+            
+            auto& ackMgr = MessageAckManager::getInstance();
+            std::string msg_id = ackMgr.generateMessageId();
+            std::string error_msg = "Error: Rate limit exceeded (max 20 messages per 10 seconds)";
+            std::string binary_error = BinaryProtocol::encodeString(msg_id, MessageType::ERROR, error_msg);
+            
+            send(clientFd, binary_error.data(), binary_error.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
+            
+            continue;
         }
         
         conn->recordMessage();
         
-        // Forward complete binary message to ChatController
         Message msg;
         msg.type = InternalMessageType::INCOMING_MESSAGE;
         msg.payload = IncomingMessage{conn, binary_msg, clientFd};
         to_router_queue->push(std::move(msg));
-
-        LOG_DEBUG_STREAM("[TCPServer] Forwarded binary message from fd=" << clientFd << " to ChatController");
     }
 }
 
@@ -173,6 +178,18 @@ void TCPServer::onAccept(int fd){
         LOG_INFO_STREAM("New connection from " << client_ip << ":" << ntohs(client_addr.sin_port) << " fd=" << cfd);
 
         setNonBlock(cfd);
+        
+        // Set TCP_NODELAY for immediate message sending
+        int nodelay_opt = 1;
+        if(setsockopt(cfd, IPPROTO_TCP, TCP_NODELAY, &nodelay_opt, sizeof(nodelay_opt)) < 0){
+            LOG_WARNING_STREAM("Failed to set TCP_NODELAY on fd=" << cfd);
+        }
+        
+        // Set SO_LINGER on client connection for proper shutdown
+        struct linger linger_opt = {1, 1};
+        if(setsockopt(cfd, SOL_SOCKET, SO_LINGER, &linger_opt, sizeof(linger_opt)) < 0){
+            LOG_WARNING_STREAM("Failed to set SO_LINGER on fd=" << cfd);
+        }
 
         auto conn = std::make_shared<Connection>(cfd);
         

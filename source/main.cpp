@@ -1,12 +1,5 @@
 #include "TCPServer.h"
-
-// Configuration constants
-namespace Config{
-    constexpr int QUEUE_POP_TIMEOUT_MS = 100;
-    constexpr int MONITOR_INTERVAL_SEC = 30;
-    constexpr size_t QUEUE_WARNING_THRESHOLD = 50;
-    constexpr uint16_t SERVER_PORT = 8080;
-}
+#include "Config.h"
 
 std::atomic<bool> g_shutdown_requested{false};
 
@@ -30,7 +23,9 @@ int main(){
     logger.setLogLevel(LogLevel::DEBUG);
     logger.setConsoleOutput(true);
     logger.setFileOutput(true);
-    logger.setLogFile("../Record/chat_server.log");
+    
+    std::string log_file = ServerConfig::getLogFilePath();
+    logger.setLogFile(log_file);
     
     LOG_INFO("╔════════════════════════════════════════════╗");
     LOG_INFO("║          Multi-Threaded Chat Server        ║");
@@ -191,7 +186,19 @@ int main(){
         // 9. MAIN THREAD: MONITORING
         int monitor_count = 0;
         while(!epoll_instance->isStopped() && !g_shutdown_requested.load()){
-            std::this_thread::sleep_for(std::chrono::seconds(Config::MONITOR_INTERVAL_SEC));
+            constexpr int CHECKS_PER_INTERVAL = 30;
+            constexpr int CHECK_INTERVAL_MS = Config::MONITOR_INTERVAL_SEC * 1000 / CHECKS_PER_INTERVAL;
+            
+            for(int i = 0; i < CHECKS_PER_INTERVAL; ++i){
+                if(g_shutdown_requested.load(std::memory_order_acquire)){
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(CHECK_INTERVAL_MS));
+            }
+            
+            if(g_shutdown_requested.load(std::memory_order_acquire)){
+                break;
+            }
             
             size_t in_size = to_incoming_queue->size();
             size_t pub_size = to_join_public_chat_room_queue->size();

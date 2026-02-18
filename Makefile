@@ -14,7 +14,8 @@ INCLUDES = \
 	-Iinclude/Manager/MessageAckManager \
 	-Iinclude/Manager/UserManager \
 	-Iinclude/ManagerThreadHandler \
-	-Iinclude/Utils
+	-Iinclude/Utils \
+	-Iinclude/Config
 
 RUN_DIR = RunProgram
 

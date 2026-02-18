@@ -2,7 +2,6 @@
 
 #include "Connection.h"
 #include "unordered_set"
-#define MAX_EVENTS 1024
 
 class EpollInstance : public std::enable_shared_from_this<EpollInstance>{
     private:

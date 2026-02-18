@@ -100,7 +100,11 @@ CommandPtr CommandParser::parse(std::string& message, IncomingMessage& incomming
     } 
     else if(command_name == "/list_online_users"){
         auto conn = epoll_instance->getConnection(incomming.fd);
-
+        if(!conn){
+            cmd->type = CommandType::UNKNOWN;
+            return cmd;
+        }
+        
         auto& room = PublicChatRoom::getInstance();
         if(!room.isParticipant(conn->getFd())){
             cmd->type = CommandType::LIST_ONLINE_USERS;

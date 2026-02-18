@@ -1,8 +1,10 @@
 #include "DataBaseManager.h"
 #include "Logger.h"
+#include "Config.h"
 #include <sstream>
 #include <iomanip>
 #include <openssl/sha.h>
+#include <filesystem>
 
 DataBaseManager::DataBaseManager(const std::string& db_file) : db(nullptr), db_path(db_file) {}
 
@@ -14,7 +16,7 @@ DataBaseManager::~DataBaseManager(){
 }
 
 DataBaseManager& DataBaseManager::getInstance(){
-    static DataBaseManager instance("../DataBase/chat_server.db");
+    static DataBaseManager instance(ServerConfig::getDatabasePath());
     return instance;
 }
 

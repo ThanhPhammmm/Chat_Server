@@ -158,36 +158,44 @@ void MessageAckManager::resendMessage(const PendingMessage& msg){
 }
 
 void MessageAckManager::checkTimeouts(){
-    std::lock_guard<std::mutex> lock(pending_mutex);
+    std::vector<std::string> to_retry;
+    std::vector<std::string> to_fail;
     
-    auto now = std::chrono::system_clock::now();
-    std::vector<std::string> to_remove;
-    
-    for(auto& [msg_id, pending] : pending_messages){
-        auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - pending.send_time).count();
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex);
+        auto now = std::chrono::system_clock::now();
         
-        if(elapsed >= ACK_TIMEOUT_MS){
-            if(pending.retry_count >= pending.max_retries){
-                LOG_WARNING_STREAM("[ACK] Message " << msg_id << " failed after " << pending.max_retries << " retries, marking as failed");
-                updateMessageStatusInDB(msg_id, "failed"); 
-                to_remove.push_back(msg_id);
-            }
-            else{
-                LOG_WARNING_STREAM("[ACK] Message " << msg_id << " timeout, resending...");
-                pending.retry_count++;
-                pending.send_time = now;
-                resendMessage(pending);
+        for(const auto& [msg_id, pending] : pending_messages){
+            auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - pending.send_time).count();
+            
+            if(elapsed >= ACK_TIMEOUT_MS){
+                if(pending.retry_count >= pending.max_retries){
+                    to_fail.push_back(msg_id);
+                } 
+                else{
+                    to_retry.push_back(msg_id);
+                }
             }
         }
     }
     
-    for(const auto& msg_id : to_remove){
-        pending_messages.erase(msg_id);
+    for(const auto& msg_id : to_retry){
+        std::lock_guard<std::mutex> lock(pending_mutex);
+        auto it = pending_messages.find(msg_id);
+        if(it != pending_messages.end()){
+            it->second.retry_count++;
+            it->second.send_time = std::chrono::system_clock::now();
+            resendMessage(it->second);
+        }
     }
-        
-    static int check_count = 0;
-    if(++check_count % 60 == 0){
-        LOG_DEBUG_STREAM("[ACK] Stats: " << pending_messages.size() << " pending messages");
+    
+    {
+        std::lock_guard<std::mutex> lock(pending_mutex);
+        for(const auto& msg_id : to_fail){
+            LOG_WARNING_STREAM("[ACK] Message " << msg_id << " failed after max retries");
+            updateMessageStatusInDB(msg_id, "failed");
+            pending_messages.erase(msg_id);
+        }
     }
 }
 

@@ -38,14 +38,11 @@ class Connection{
 
         std::deque<std::chrono::steady_clock::time_point> message_timestamps;
         std::mutex rate_limit_mutex;
-        static constexpr size_t MAX_MESSAGES_PER_WINDOW = 20;
-        static constexpr std::chrono::seconds RATE_LIMIT_WINDOW{10};
 
         std::chrono::steady_clock::time_point last_activity;
         std::mutex activity_mutex;
 
     public:
-        static constexpr auto IDLE_TIMEOUT = std::chrono::minutes(15);
 
         explicit Connection(int socket_fd);
         ~Connection();

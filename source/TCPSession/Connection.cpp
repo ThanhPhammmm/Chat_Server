@@ -1,9 +1,7 @@
 #include "Connection.h"
+#include "Config.h"
 
-Connection::Connection(int socket_fd) 
-    : fd(socket_fd), 
-      closed(false),
-      last_activity(std::chrono::steady_clock::now()) {
+Connection::Connection(int socket_fd) : fd(socket_fd), closed(false), last_activity(std::chrono::steady_clock::now()){
     if(socket_fd < 0){
         std::cerr << "[WARNING] Connection created with invalid fd: " << socket_fd << std::endl;
     }
@@ -16,19 +14,19 @@ Connection::~Connection(){
 
 Connection::Connection(Connection&& other) noexcept {
     std::lock_guard<std::mutex> lock(other.close_mutex);
-    fd.store(other.fd.load());
-    closed.store(other.closed.load());
-    
+
+    fd.store(other.fd.exchange(-1));
+    closed.store(other.closed.exchange(true));
+
     write_queue = std::move(other.write_queue);
     read_buffer = std::move(other.read_buffer);
     message_timestamps = std::move(other.message_timestamps);
     last_activity = other.last_activity;
-    
-    other.fd.store(-1);
-    other.closed.store(true);
 }
 
-Connection& Connection::operator=(Connection&& other) noexcept {
+
+
+Connection& Connection::operator=(Connection&& other) noexcept{
     if(this != &other){
         std::scoped_lock lock(close_mutex, other.close_mutex);
         
@@ -182,13 +180,13 @@ bool Connection::isRateLimited(){
     std::lock_guard<std::mutex> lock(rate_limit_mutex);
     
     auto now = std::chrono::steady_clock::now();
-    auto cutoff = now - RATE_LIMIT_WINDOW;
+    auto cutoff = now - std::chrono::seconds(ServerConfig::RATE_LIMIT_WINDOW_SECONDS);
     
     while(!message_timestamps.empty() && message_timestamps.front() < cutoff){
         message_timestamps.pop_front();
     }
     
-    return message_timestamps.size() >= MAX_MESSAGES_PER_WINDOW;
+    return message_timestamps.size() >= ServerConfig::MAX_MESSAGES_PER_RATE_LIMIT;
 }
 
 void Connection::recordMessage(){
@@ -204,5 +202,5 @@ void Connection::updateActivity(){
 bool Connection::isIdle(){
     std::lock_guard<std::mutex> lock(activity_mutex);
     auto now = std::chrono::steady_clock::now();
-    return (now - last_activity) > IDLE_TIMEOUT;
+    return (now - last_activity) > std::chrono::minutes(ServerConfig::IDLE_TIMEOUT_MINUTES);
 }

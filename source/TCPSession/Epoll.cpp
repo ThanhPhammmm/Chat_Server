@@ -2,6 +2,7 @@
 #include "Logger.h"
 #include "UserManager.h"
 #include "PublicChatRoom.h"
+#include "Config.h"
 
 EpollInstance::EpollInstance(){
     epfd = epoll_create1(0);
@@ -168,10 +169,10 @@ ConnectionPtr EpollInstance::getConnection(int fd){
 }
 
 void EpollInstance::run(){
-    epoll_event events[MAX_EVENTS];
+    epoll_event events[ServerConfig::MAX_EVENTS];
 
     while(!should_stop.load(std::memory_order_acquire)){
-        int n = epoll_wait(epfd, events, MAX_EVENTS, 1000);
+        int n = epoll_wait(epfd, events, ServerConfig::MAX_EVENTS, 1000);
         
         if(n < 0){
             if(errno == EINTR) continue;

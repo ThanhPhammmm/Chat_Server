@@ -1,4 +1,5 @@
 #include "TCPServer.h"
+#include "Config.h"
 
 static void setNonBlock(int fd){
     int flags = fcntl(fd, F_GETFL, 0);
@@ -15,6 +16,10 @@ TCPServer::TCPServer(const sockaddr_in& addr, EpollInstancePtr epoll, std::share
     : epoll_instance(epoll), 
       to_router_queue(to_router){ 
     
+    if(!epoll_instance || !to_router_queue){
+        throw std::runtime_error("Invalid epoll_instance or to_router_queue");
+    }
+    
     listen_fd = socket(AF_INET, SOCK_STREAM, 0);
     if(listen_fd < 0){
         perror("socket");
@@ -28,11 +33,9 @@ TCPServer::TCPServer(const sockaddr_in& addr, EpollInstancePtr epoll, std::share
         throw std::runtime_error("Failed to set SO_REUSEADDR");
     }
     
-    // Set SO_LINGER to ensure proper connection shutdown
-    struct linger linger_opt = {1, 1};  // Enable linger with 1 second timeout
+    struct linger linger_opt = {1, 1};
     if(setsockopt(listen_fd, SOL_SOCKET, SO_LINGER, &linger_opt, sizeof(linger_opt)) < 0){
         perror("setsockopt SO_LINGER");
-        // Non-fatal, continue
     }
 
     sockaddr_in server_addr{};
@@ -72,8 +75,8 @@ void TCPServer::onRead(int clientFd){
     conn->updateActivity();
 
     while(true){
-        char buf[BUFFER_SIZE];
-        ssize_t n = recv(clientFd, buf, BUFFER_SIZE - 1, 0);
+        char buf[ServerConfig::BUFFER_SIZE];
+        ssize_t n = recv(clientFd, buf, ServerConfig::BUFFER_SIZE - 1, 0);
         
         if(n < 0){
             if(errno == EAGAIN || errno == EWOULDBLOCK){

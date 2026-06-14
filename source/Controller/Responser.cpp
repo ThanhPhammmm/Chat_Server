@@ -8,6 +8,12 @@ Responser::Responser(std::shared_ptr<MessageQueue<HandlerResponsePtr>> resp_queu
     : response_queue(resp_queue),
       epoll_instance(epoll) {}
 
+
+Responser::Responser(std::shared_ptr<MessageQueue<HandlerResponsePtr>> resp_queue, ThreadPoolPtr pool, EpollInstancePtr epoll)
+    : response_queue(resp_queue),
+      thread_pool(pool),
+      epoll_instance(epoll) {}
+
 void Responser::start(){
     running.store(true);
     worker_thread = std::thread([this]() { run(); });
@@ -128,7 +134,10 @@ void Responser::handleWritable(int fd){
         std::string data = conn->getPartialWrite();
         size_t sent = 0;
         bool would_block = trySend(fd, data.data(), data.size(), sent);
-        
+        if(would_block){
+            LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": still blocked on partial write, sent=" << sent << "/" << data.size());
+            return;
+        }
         if(sent < data.size()){
             std::string remaining(data.data() + sent, data.size() - sent);
             conn->setPartialWrite(std::move(remaining));
@@ -146,7 +155,10 @@ void Responser::handleWritable(int fd){
         
         size_t sent = 0;
         bool would_block = trySend(fd, data.data(), data.size(), sent);
-        
+                if(would_block){
+            LOG_DEBUG_STREAM("EPOLLOUT fd=" << fd << ": still blocked on partial write, sent=" << sent << "/" << data.size());
+            return;
+        }
         if(sent < data.size()){
             std::string remaining(data.data() + sent, data.size() - sent);
             conn->setPartialWrite(std::move(remaining));

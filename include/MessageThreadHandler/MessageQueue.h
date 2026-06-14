@@ -7,6 +7,8 @@
 #include <memory>
 #include <chrono>
 
+#define MAX_QUEUE_SIZE 50
+
 template<typename T>
 class MessageQueue{
     private:
@@ -18,11 +20,19 @@ class MessageQueue{
     public:
         void push(T item){
             {
-                std::lock_guard<std::mutex> lock(mtx);
-                if(stopped) return;
+                std::unique_lock<std::mutex> lock(mtx);
+                if(stopped || queue.size() >= MAX_QUEUE_SIZE) return;
                 queue.push(std::move(item));
             }
             cv.notify_one();
+        }
+
+        bool try_push(T value){
+            std::unique_lock<std::mutex> lock(mtx);
+
+            if(stopped || queue.size() >= MAX_QUEUE_SIZE) return false;
+            queue.push(std::move(value));
+            return true;
         }
 
         std::optional<T> pop(int timeout_ms = 10){
@@ -49,6 +59,18 @@ class MessageQueue{
             return item;
         }
 
+        std::optional<T> try_pop(){
+            std::unique_lock<std::mutex> lock(mtx);
+
+            if(queue.empty())
+                return std::nullopt;
+
+            T item = std::move(queue.front());
+            queue.pop();
+
+            return item;
+        }
+
         void stop(){
             {
                 std::lock_guard<std::mutex> lock(mtx);
@@ -63,6 +85,7 @@ class MessageQueue{
         }
         
         bool isStopped(){
+            std::lock_guard<std::mutex> lock(mtx);
             return stopped;
         }
 };

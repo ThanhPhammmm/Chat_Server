@@ -1,43 +1,18 @@
 #include "ThreadPool.h"
+#include <chrono>
+
+std::mutex rand_mut;
 
 ThreadPool::ThreadPool(size_t n){
     try{
         workers.reserve(n);
-        
+        tasks = std::make_unique<MessageQueue<std::function<void()>> []>(n);
         for(size_t i = 0; i < n; i++){
-            workers.emplace_back([this]{
-                while(true){
-                    std::function<void()> task;
-                    {
-                        std::unique_lock<std::mutex> lock(mtx);
-                        cv.wait(lock, [this]{ return stop.load() || !tasks.empty(); });
-                        
-                        if(stop.load() && tasks.empty()) return;
-                        
-                        if(tasks.empty()) continue;
-                        
-                        task = std::move(tasks.front());
-                        tasks.pop();
-                    }
-                    
-                    if(task){
-                        try{
-                            task();
-                        } 
-                        catch(const std::exception& e){
-                            std::cerr << "[ERROR] Task exception: " << e.what() << std::endl;
-                        }
-                        catch(...){
-                            std::cerr << "[ERROR] Unknown task exception" << std::endl;
-                        }
-                    }
-                }
-            });
+            workers.emplace_back(std::thread{&ThreadPool::worker, this, i});
         }
     }
     catch(...){
         stop.store(true);
-        cv.notify_all();
         
         for(auto& t : workers){
             if(t.joinable()){
@@ -49,6 +24,40 @@ ThreadPool::ThreadPool(size_t n){
     }
 }
 
+int ThreadPool::get_random(){
+    std::lock_guard<std::mutex> lck_guard(rand_mut);
+    std::uniform_int_distribution<int> dist(0, std::thread::hardware_concurrency() - 1 - 1);
+    return dist(mt);
+}
+
+void ThreadPool::worker(int idx){
+    while(!stop.load(std::memory_order_acquire)){
+        size_t visited = 0;
+        int i = idx;
+        auto task = tasks[i].pop(100);
+        while(!task.has_value() || stop.load(std::memory_order_acquire)){
+            i = get_random();
+            task = tasks[i].try_pop();
+            if(++visited == std::thread::hardware_concurrency() - 1){
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                visited = 0;
+                i = idx;
+            }
+        }
+        if(task){
+            try{
+                task.value()();
+            }
+            catch(const std::exception& e){
+                std::cerr << "[ERROR] Exception in ThreadPool worker " << idx << ": " << e.what() << std::endl;
+            }
+            catch(...){
+                std::cerr << "[ERROR] Unknown exception in ThreadPool worker " << idx << std::endl;
+            }
+        }
+    }
+}
+
 void ThreadPool::submit(std::function<void()> task){
     {
         std::lock_guard<std::mutex> lock(mtx);
@@ -56,15 +65,16 @@ void ThreadPool::submit(std::function<void()> task){
             std::cerr << "[WARNING] Attempted to submit task to stopped ThreadPool" << std::endl;
             return;
         }
-        tasks.push(std::move(task));
+        int i;
+        do{
+            i = get_random();
+        }
+        while(!tasks[i].try_push(std::move(task)));
     }
-    cv.notify_one();
 }
 
 ThreadPool::~ThreadPool(){
     stop.store(true, std::memory_order_release);
-    cv.notify_all();
-    
     for(auto& t : workers){
         if(t.joinable()){
             t.join();
